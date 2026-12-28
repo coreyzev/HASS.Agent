@@ -40,6 +40,7 @@ namespace HASS.Agent.MQTT
 
         private bool _disconnectionNotified = false;
         private bool _connectingFailureNotified = false;
+        private Task _connectionFailedTask = Task.CompletedTask;
 
         private MqttStatus _status = MqttStatus.Connecting;
         private readonly object _statusLock = new();
@@ -99,7 +100,12 @@ namespace HASS.Agent.MQTT
 
                 _mqttClient = Variables.MqttFactory.CreateManagedMqttClient();
                 _mqttClient.ConnectedAsync += OnMqttConnected;
-                _mqttClient.ConnectingFailedAsync += OnMqttConnectionFailed;
+                // the client only retries once this returns, so don't wait out the grace period
+                _mqttClient.ConnectingFailedAsync += e =>
+                {
+                    if (_connectionFailedTask.IsCompleted) _connectionFailedTask = OnMqttConnectionFailed(e);
+                    return Task.CompletedTask;
+                };
                 _mqttClient.ApplicationMessageReceivedAsync += e => HandleMessageReceived(e.ApplicationMessage);
                 _mqttClient.DisconnectedAsync += OnMqttDisconnected;
                 //TODO(Amadeo): handle ApplicationMessageSkippedAsync?
@@ -134,6 +140,9 @@ namespace HASS.Agent.MQTT
         /// <param name="e"></param>
         private async Task OnMqttDisconnected(MqttClientDisconnectedEventArgs arg)
         {
+            // failed attempts end up here too
+            if (!arg.ClientWasConnected) return;
+
             _isReady = false;
 
             Variables.MainForm?.SetMqttStatus(ComponentStatus.Connecting);
@@ -279,6 +288,10 @@ namespace HASS.Agent.MQTT
             // reset error notifications 
             _disconnectionNotified = false;
             _connectingFailureNotified = false;
+
+            // the last one could've gone to a dead connection
+            _lastAvailableAnnouncement = DateTime.MinValue;
+            Task.Run(() => AnnounceAvailabilityAsync());
 
             return Task.CompletedTask;
         }
