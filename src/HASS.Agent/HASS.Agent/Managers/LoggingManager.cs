@@ -40,7 +40,7 @@ namespace HASS.Agent.Managers
                         fileSizeLimitBytes: 10000000,
                         retainedFileCountLimit: 10,
                         rollOnFileSizeLimit: true,
-                        buffered: true,
+                        buffered: false,
                         flushToDiskInterval: TimeSpan.FromMilliseconds(150)))
                 .CreateLogger();
 
