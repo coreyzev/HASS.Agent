@@ -1,4 +1,5 @@
-﻿using System.ServiceProcess;
+﻿using System.Diagnostics.Eventing.Reader;
+using System.ServiceProcess;
 using HASS.Agent.Shared.Enums;
 using HASS.Agent.Shared.Managers;
 using Microsoft.Extensions.Hosting.WindowsServices;
@@ -14,6 +15,9 @@ namespace HASS.Agent.Satellite.Service.Managers
     {
         private readonly ManualResetEventSlim _applicationStarted;
         private readonly TaskCompletionSource<object> _delayStart = new();
+        private readonly DateTime _startedAt = DateTime.UtcNow;
+        private DateTime _suspendedAt;
+        private Task _offlineTask = Task.CompletedTask;
         private IHostApplicationLifetime ApplicationLifetime { get; }
 
         public ServiceLifetimeManager(IHostEnvironment environment, IHostApplicationLifetime applicationLifetime, ILoggerFactory loggerFactory, IOptions<HostOptions> optionsAccessor) : base(environment, applicationLifetime, loggerFactory, optionsAccessor)
@@ -101,9 +105,46 @@ namespace HASS.Agent.Satellite.Service.Managers
 
         protected override bool OnPowerEvent(PowerBroadcastStatus powerStatus)
         {
-            // not implemented yet
+            if (Variables.ExtendedLogging) Log.Information("[LIFETIMEMANAGER] PowerEvent: {status}", powerStatus.ToString());
+
+            switch (powerStatus)
+            {
+                case PowerBroadcastStatus.Suspend:
+                    _suspendedAt = DateTime.UtcNow;
+                    _offlineTask = Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true));
+                    break;
+
+                case PowerBroadcastStatus.ResumeAutomatic:
+                    _offlineTask.Wait();
+                    SharedSystemStateManager.SetSystemStateEvent(WasShutDown() ? SystemStateEvent.ApplicationStarted : SystemStateEvent.Resume, true);
+                    Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync());
+                    break;
+            }
 
             return true;
+        }
+
+        /// <summary>
+        /// Checks the log for a shutdown, because fast startup suspends services instead of stopping them
+        /// </summary>
+        private bool WasShutDown()
+        {
+            try
+            {
+                // the restart that started us doesn't count
+                var since = _suspendedAt.AddMinutes(-2);
+                if (since < _startedAt) since = _startedAt;
+
+                var query = $"*[System[Provider[@Name='User32'] and EventID=1074 and TimeCreated[@SystemTime >= '{since:o}']]]";
+                using var reader = new EventLogReader(new EventLogQuery("System", PathType.LogName, query));
+                using var record = reader.ReadEvent();
+                return record != null;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("[LIFETIMEMANAGER] Error while checking for a shutdown: {err}", ex.Message);
+                return false;
+            }
         }
     }
 }
