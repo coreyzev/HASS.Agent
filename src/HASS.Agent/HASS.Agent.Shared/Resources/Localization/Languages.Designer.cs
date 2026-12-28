@@ -8325,6 +8325,15 @@ namespace HASS.Agent.Shared.Resources.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to SystemRestart.
+        /// </summary>
+        internal static string SystemStateEvent_SystemRestart {
+            get {
+                return ResourceManager.GetString("SystemStateEvent_SystemRestart", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to SystemShutdown.
         /// </summary>
         internal static string SystemStateEvent_SystemShutdown {

@@ -48,6 +48,9 @@ namespace HASS.Agent.Shared.Enums
         SessionRemoteControl,
 
         [LocalizedDescription("SystemStateEvent_SessionUnlock", typeof(Languages))]
-        SessionUnlock
+        SessionUnlock,
+
+        [LocalizedDescription("SystemStateEvent_SystemRestart", typeof(Languages))]
+        SystemRestart
     }
 }

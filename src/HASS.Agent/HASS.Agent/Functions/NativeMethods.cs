@@ -21,6 +21,10 @@ namespace HASS.Agent.Functions
         internal const long ENDSESSION_CLOSEAPP = 0x1;
         internal const long ENDSESSION_LOGOFF = 0x80000000;
         internal const int SM_SHUTTINGDOWN = 0x2000;
+        internal const uint IDS_RESTART = 708;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        internal static extern int LoadString(IntPtr hInstance, uint uID, StringBuilder lpBuffer, int cchBufferMax);
 
         [DllImport("user32.dll")]
         internal static extern int GetSystemMetrics(int smIndex);

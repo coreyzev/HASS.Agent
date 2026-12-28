@@ -1163,7 +1163,7 @@ Important: Windows' FastBoot option can throw this value off, because that's a f
   <data name="SensorsManager_LastSystemStateChangeSensorDescription" xml:space="preserve">
 		<value>Provides the last system state change:
 
-ApplicationStarted, Logoff, SystemShutdown, Resume, Suspend, ConsoleConnect, ConsoleDisconnect, RemoteConnect, RemoteDisconnect, SessionLock, SessionLogoff, SessionLogon, SessionRemoteControl and SessionUnlock.</value>
+ApplicationStarted, Logoff, SystemShutdown, SystemRestart, Resume, Suspend, ConsoleConnect, ConsoleDisconnect, RemoteConnect, RemoteDisconnect, SessionLock, SessionLogoff, SessionLogon, SessionRemoteControl and SessionUnlock.</value>
 	</data>
   <data name="SensorsManager_LoggedUserSensorDescription" xml:space="preserve">
 		<value>Returns the name of the currently logged user.
@@ -1484,6 +1484,9 @@ This is a costly request, so the recommended interval is 15 minutes (900 seconds
 	</data>
   <data name="SystemStateEvent_SystemShutdown" xml:space="preserve">
 		<value>SystemShutdown</value>
+	</data>
+  <data name="SystemStateEvent_SystemRestart" xml:space="preserve">
+		<value>SystemRestart</value>
 	</data>
   <data name="SystemStateEvent_Resume" xml:space="preserve">
 		<value>Resume</value>

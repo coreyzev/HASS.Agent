@@ -1,7 +1,11 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
+using System.Runtime.InteropServices;
+using System.Text;
 using HASS.Agent.Functions;
 using HASS.Agent.Sensors;
 using HASS.Agent.Shared.Enums;
+using HASS.Agent.Shared.HomeAssistant.Sensors.GeneralSensors.SingleValue;
 using HASS.Agent.Shared.Managers;
 using HASS.Agent.Shared.Managers.Audio;
 using Microsoft.Win32;
@@ -81,6 +85,48 @@ namespace HASS.Agent.Managers
         }
 
         /// <summary>
+        /// Checks Windows' log for a restart, and waits up to two seconds because it can be late
+        /// </summary>
+        private static SystemStateEvent GetShutdownEvent()
+        {
+            if (!Variables.MqttManager.IsConnected() || !Variables.SingleValueSensors.OfType<LastSystemStateChangeSensor>().Any()) return SystemStateEvent.SystemShutdown;
+
+            try
+            {
+                // the restart that started us doesn't count
+                using var process = Process.GetCurrentProcess();
+                var started = process.StartTime.ToUniversalTime();
+                var since = DateTime.UtcNow.AddMinutes(-2);
+                if (since < started) since = started;
+                var query = $"*[System[Provider[@Name='User32'] and EventID=1074 and TimeCreated[@SystemTime >= '{since:o}']]]";
+
+                // the type is in Windows' language, so compare it with Windows' own word for a restart
+                var restart = new StringBuilder(64);
+                NativeMethods.LoadString(NativeLibrary.Load("user32.dll"), NativeMethods.IDS_RESTART, restart, restart.Capacity);
+
+                var timer = Stopwatch.StartNew();
+                while (timer.Elapsed.TotalSeconds < 2)
+                {
+                    using var reader = new EventLogReader(new EventLogQuery("System", PathType.LogName, query) { ReverseDirection = true });
+                    using var record = reader.ReadEvent();
+                    if (record != null)
+                    {
+                        var type = record.Properties[4].Value as string;
+                        return type == "restart" || type == restart.ToString() ? SystemStateEvent.SystemRestart : SystemStateEvent.SystemShutdown;
+                    }
+
+                    Thread.Sleep(200);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("[SYSTEMSTATE] Error while checking for a restart: {err}", ex.Message);
+            }
+
+            return SystemStateEvent.SystemShutdown;
+        }
+
+        /// <summary>
         /// Process a session ending, with the sensors paused so they can't overwrite what we send
         /// </summary>
         /// <param name="flags">WM_QUERYENDSESSION's lParam</param>
@@ -93,7 +139,7 @@ namespace HASS.Agent.Managers
                 // installers close us this way too, but then the session isn't ending
                 var sessionEnding = NativeMethods.GetSystemMetrics(NativeMethods.SM_SHUTTINGDOWN) != 0;
                 if ((flags & NativeMethods.ENDSESSION_CLOSEAPP) != 0 && !sessionEnding) Log.Information("[SYSTEMSTATE] Asked to close");
-                else AnnounceHalt((flags & NativeMethods.ENDSESSION_LOGOFF) != 0 ? SystemStateEvent.Logoff : SystemStateEvent.SystemShutdown);
+                else AnnounceHalt((flags & NativeMethods.ENDSESSION_LOGOFF) != 0 ? SystemStateEvent.Logoff : GetShutdownEvent());
 
                 Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
             }
