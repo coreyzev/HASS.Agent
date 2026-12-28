@@ -188,7 +188,7 @@ namespace HASS.Agent.Forms
             switch (m.Msg)
             {
                 case NativeMethods.WM_QUERYENDSESSION:
-                    SystemStateManager.ProcessSessionEnd();
+                    SystemStateManager.ProcessSessionEnd(m.LParam);
                     break;
 
                 case NativeMethods.WM_POWERBROADCAST:
@@ -213,6 +213,9 @@ namespace HASS.Agent.Forms
                 : settingGuid.MonitorPowerGuid;
 
             SystemStateManager.UnRegPowerNotify = NativeMethods.RegisterPowerSettingNotification(Handle, powerGuid, NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
+
+            // PCs with Modern Standby only send suspend and resume to windows that register for it
+            NativeMethods.RegisterSuspendResumeNotification(Handle, NativeMethods.DEVICE_NOTIFY_WINDOW_HANDLE);
         }
 
         /// <summary>

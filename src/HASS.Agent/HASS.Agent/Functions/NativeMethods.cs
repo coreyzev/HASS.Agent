@@ -15,7 +15,11 @@ namespace HASS.Agent.Functions
         internal const uint DEVICE_NOTIFY_SERVICE_HANDLE = 0x1;
         internal const int WM_POWERBROADCAST = 0x0218;
         internal const int PBT_POWERSETTINGCHANGE = 0x8013;
+        internal const int PBT_APMSUSPEND = 0x4;
+        internal const int PBT_APMRESUMEAUTOMATIC = 0x12;
         internal const int WM_QUERYENDSESSION = 0x11;
+        internal const long ENDSESSION_CLOSEAPP = 0x1;
+        internal const long ENDSESSION_LOGOFF = 0x80000000;
         internal const int SM_SHUTTINGDOWN = 0x2000;
 
         [DllImport("user32.dll")]
@@ -26,6 +30,9 @@ namespace HASS.Agent.Functions
 
         [DllImport("User32.dll", SetLastError = true)]
         internal static extern bool UnregisterPowerSettingNotification(IntPtr hWnd);
+
+        [DllImport("User32.dll", SetLastError = true)]
+        internal static extern IntPtr RegisterSuspendResumeNotification(IntPtr hRecipient, uint Flags);
 
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
         internal struct POWERBROADCAST_SETTING

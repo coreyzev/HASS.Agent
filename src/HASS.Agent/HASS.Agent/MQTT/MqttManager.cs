@@ -13,6 +13,7 @@ using HASS.Agent.Models.HomeAssistant;
 using HASS.Agent.Resources.Localization;
 using HASS.Agent.Settings;
 using HASS.Agent.Shared.Enums;
+using HASS.Agent.Shared.HomeAssistant.Sensors.GeneralSensors.SingleValue;
 using HASS.Agent.Shared.Managers;
 using HASS.Agent.Shared.Managers.Audio;
 using HASS.Agent.Shared.Models.HomeAssistant;
@@ -22,6 +23,7 @@ using MQTTnet.Adapter;
 using MQTTnet.Client;
 using MQTTnet.Exceptions;
 using MQTTnet.Extensions.ManagedClient;
+using MQTTnet.Protocol;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
@@ -539,14 +541,14 @@ namespace HASS.Agent.MQTT
 
             try
             {
-                // offline msgs always need to be sent, the rest once every 30 secs
-                if (!offline)
-                {
-                    if ((DateTime.Now - _lastAvailableAnnouncement).TotalSeconds < 30)
-                        return;
+                var unreportedEvent = SharedSystemStateManager.UnreportedEvent;
+                if (!offline && unreportedEvent == SystemStateEvent.Suspend) return;
 
-                    _lastAvailableAnnouncement = DateTime.Now;
-                }
+                // offline msgs and unreported events always need to be sent, the rest once every 30 secs
+                if (!offline && unreportedEvent == null && (DateTime.Now - _lastAvailableAnnouncement).TotalSeconds < 30)
+                    return;
+
+                _lastAvailableAnnouncement = DateTime.Now;
 
                 if (IsConnected())
                 {
@@ -556,9 +558,23 @@ namespace HASS.Agent.MQTT
                     var messageBuilder = new MqttApplicationMessageBuilder()
                         .WithTopic($"{Variables.AppSettings.MqttDiscoveryPrefix}/sensor/{Variables.DeviceConfig!.Name}/availability")
                         .WithPayload(offline ? "offline" : "online")
+                        .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
                         .WithRetainFlag(Variables.AppSettings.MqttUseRetainFlag);
 
-                    await _mqttClient!.InternalClient.PublishAsync(messageBuilder.Build());
+                    // state goes first, HA ignores it once we're offline
+                    if (unreportedEvent != null)
+                    {
+                        foreach (var sensor in Variables.SingleValueSensors.OfType<LastSystemStateChangeSensor>().ToList())
+                        {
+                            sensor.ResetChecks();
+                            await sensor.PublishStateAsync();
+                        }
+                    }
+
+                    // Windows only gives us two seconds when suspending
+                    using var timeout = new CancellationTokenSource(offline ? 1500 : Timeout.Infinite);
+                    await _mqttClient!.InternalClient.PublishAsync(messageBuilder.Build(), timeout.Token);
+                    if (!offline && SharedSystemStateManager.UnreportedEvent == unreportedEvent) SharedSystemStateManager.UnreportedEvent = null;
 
                     var integrationMsgBuilder = new MqttApplicationMessageBuilder()
                         .WithTopic($"hass.agent/devices/{Variables.DeviceConfig.Name}")
@@ -585,6 +601,10 @@ namespace HASS.Agent.MQTT
                     _lastAvailableAnnouncementFailedLogged = DateTime.Now;
                     Log.Warning("[MQTT] Not connected, availability announcement dropped");
                 }
+            }
+            catch (MqttCommunicationException ex)
+            {
+                Log.Warning("[MQTT] Unable to announce availability: {msg}", ex.Message);
             }
             catch (Exception ex)
             {

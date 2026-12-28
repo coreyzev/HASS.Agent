@@ -31,7 +31,7 @@ namespace HASS.Agent.Shared.HomeAssistant.Sensors.GeneralSensors.SingleValue
             });
         }
 
-        public override string GetState() => SharedSystemStateManager.LastSystemStateEvent.ToString();
+        public override string GetState() => (SharedSystemStateManager.UnreportedEvent ?? SharedSystemStateManager.LastSystemStateEvent).ToString();
 
         public override string GetAttributes() => string.Empty;
     }

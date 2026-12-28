@@ -1,6 +1,8 @@
 ﻿using System.Runtime.InteropServices;
 using HASS.Agent.Functions;
+using HASS.Agent.Sensors;
 using HASS.Agent.Shared.Enums;
+using HASS.Agent.Shared.Managers;
 using HASS.Agent.Shared.Managers.Audio;
 using Microsoft.Win32;
 using Serilog;
@@ -58,9 +60,6 @@ namespace HASS.Agent.Managers
         internal static void Stop()
         {
             // unbind all events
-            SystemEvents.SessionEnded -= SystemEventsOnSessionEnded;
-            SystemEvents.SessionEnding -= SystemEventsOnSessionEnding;
-            SystemEvents.PowerModeChanged -= SystemEventsOnPowerModeChanged;
             SystemEvents.SessionSwitch -= SystemEventsOnSessionSwitch;
 
             // unregister monitor power notifications
@@ -68,29 +67,35 @@ namespace HASS.Agent.Managers
         }
 
         /// <summary>
-        /// Process a session ending (checks for shutdown, otherwise asumes logoff)
+        /// Sends the event and goes offline, waits for it because Windows suspends or closes us right after
         /// </summary>
-        internal static void ProcessSessionEnd()
+        private static void AnnounceHalt(SystemStateEvent systemStateEvent)
+        {
+            // suspending can reach us twice, as a broadcast and because we registered for it
+            if (SharedSystemStateManager.UnreportedEvent == systemStateEvent) return;
+
+            Log.Information("[SYSTEMSTATE] Session halting: {event}", systemStateEvent);
+            LastSystemStateEvent = systemStateEvent;
+            SharedSystemStateManager.SetSystemStateEvent(systemStateEvent, true);
+            Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true)).Wait(1500);
+        }
+
+        /// <summary>
+        /// Process a session ending, with the sensors paused so they can't overwrite what we send
+        /// </summary>
+        /// <param name="flags">WM_QUERYENDSESSION's lParam</param>
+        internal static void ProcessSessionEnd(long flags)
         {
             try
             {
-                // announce offline as fast as possible
-                Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true));
+                SensorsManager.Pause();
 
-                var shutdownPending = NativeMethods.GetSystemMetrics(NativeMethods.SM_SHUTTINGDOWN) != 0;
-                if (shutdownPending)
-                {
-                    Log.Information("[SYSTEMSTATE] Session ending: system shutting down");
-                    Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
-                    LastSystemStateEvent = SystemStateEvent.SystemShutdown;
+                // installers close us this way too, but then the session isn't ending
+                var sessionEnding = NativeMethods.GetSystemMetrics(NativeMethods.SM_SHUTTINGDOWN) != 0;
+                if ((flags & NativeMethods.ENDSESSION_CLOSEAPP) != 0 && !sessionEnding) Log.Information("[SYSTEMSTATE] Asked to close");
+                else AnnounceHalt((flags & NativeMethods.ENDSESSION_LOGOFF) != 0 ? SystemStateEvent.Logoff : SystemStateEvent.SystemShutdown);
 
-                }
-                else
-                {
-                    Log.Information("[SYSTEMSTATE] Session ending: logging off");
-                    Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
-                    LastSystemStateEvent = SystemStateEvent.Logoff;
-                }
+                Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
             }
             catch (Exception ex)
             {
@@ -99,13 +104,22 @@ namespace HASS.Agent.Managers
         }
 
         /// <summary>
-        /// Process a changed monitor powerstate
+        /// Process suspending, resuming or a changed monitor powerstate
         /// </summary>
         /// <param name="m"></param>
         internal static void ProcessMonitorPowerChange(Message m)
         {
             try
             {
+                if (m.WParam == (IntPtr)NativeMethods.PBT_APMSUSPEND) AnnounceHalt(SystemStateEvent.Suspend);
+                if (m.WParam == (IntPtr)NativeMethods.PBT_APMRESUMEAUTOMATIC)
+                {
+                    Log.Information("[SYSTEMSTATE] Session resuming");
+                    LastSystemStateEvent = SystemStateEvent.Resume;
+                    SharedSystemStateManager.SetSystemStateEvent(SystemStateEvent.Resume, true);
+                    Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync());
+                }
+
                 if (m.WParam != (IntPtr)NativeMethods.PBT_POWERSETTINGCHANGE) return;
 
                 var settings = (NativeMethods.POWERBROADCAST_SETTING)m.GetLParam(typeof(NativeMethods.POWERBROADCAST_SETTING))!;
@@ -137,9 +151,6 @@ namespace HASS.Agent.Managers
                 LastSystemStateChange = DateTime.Now;
 
                 // bind all events
-                SystemEvents.SessionEnded += SystemEventsOnSessionEnded;
-                SystemEvents.SessionEnding += SystemEventsOnSessionEnding;
-                SystemEvents.PowerModeChanged += SystemEventsOnPowerModeChanged;
                 SystemEvents.SessionSwitch += SystemEventsOnSessionSwitch;
             }
             catch (Exception ex)
@@ -187,73 +198,6 @@ namespace HASS.Agent.Managers
 
                 case SessionSwitchReason.SessionUnlock:
                     LastSystemStateEvent = SystemStateEvent.SessionUnlock;
-                    break;
-            }
-        }
-
-        private static void SystemEventsOnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
-        {
-            // we're either going to sleep/hibernation or coming out of it
-            // if we're going under, process as fast as possible because we don't know how/when we're coming out of it
-            switch (e.Mode)
-            {
-                case PowerModes.Resume:
-                    Log.Information("[SYSTEMSTATE] Session resuming");
-                    Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync());
-                    LastSystemStateEvent = SystemStateEvent.Resume;
-
-                    break;
-
-                case PowerModes.Suspend:
-                    // announce offline as fast as possible
-                    Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true));
-
-                    Log.Information("[SYSTEMSTATE] Session halting: system suspending");
-                    Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true));
-                    LastSystemStateEvent = SystemStateEvent.Suspend;
-
-                    break;
-            }
-        }
-
-        private static void SystemEventsOnSessionEnding(object sender, SessionEndingEventArgs e)
-        {
-            // this means our session is ending, process as fast as possible
-            Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true));
-
-            switch (e.Reason)
-            {
-                case SessionEndReasons.Logoff:
-                    Log.Information("[SYSTEMSTATE] Session ending: logging off");
-                    Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
-                    LastSystemStateEvent = SystemStateEvent.Logoff;
-                    break;
-
-                case SessionEndReasons.SystemShutdown:
-                    Log.Information("[SYSTEMSTATE] Session ending: system shutting down");
-                    Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
-                    LastSystemStateEvent = SystemStateEvent.SystemShutdown;
-                    break;
-            }
-        }
-
-        private static void SystemEventsOnSessionEnded(object sender, SessionEndedEventArgs e)
-        {
-            // this means our session has ended, process as fast as possible
-            Task.Run(() => Variables.MqttManager.AnnounceAvailabilityAsync(true));
-
-            switch (e.Reason)
-            {
-                case SessionEndReasons.Logoff:
-                    Log.Information("[SYSTEMSTATE] Session ending: logging off");
-                    Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
-                    LastSystemStateEvent = SystemStateEvent.Logoff;
-                    break;
-
-                case SessionEndReasons.SystemShutdown:
-                    Log.Information("[SYSTEMSTATE] Session ending: system shutting down");
-                    Task.Run(() => HelperFunctions.ShutdownAsync(TimeSpan.Zero));
-                    LastSystemStateEvent = SystemStateEvent.SystemShutdown;
                     break;
             }
         }

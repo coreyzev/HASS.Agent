@@ -30,11 +30,18 @@ namespace HASS.Agent.Shared.Managers
 		public static Dictionary<SystemStateEvent, DateTime> LastEventOccurrence = new Dictionary<SystemStateEvent, DateTime>();
 
         /// <summary>
+        /// An event HA still has to receive, it stays the current one until then
+        /// </summary>
+        public static SystemStateEvent? UnreportedEvent { get; set; } = SystemStateEvent.ApplicationStarted;
+
+        /// <summary>
         /// Sets the provided system state event
         /// </summary>
         /// <param name="systemStateEvent"></param>
-        public static void SetSystemStateEvent(SystemStateEvent systemStateEvent)
+        /// <param name="holdUntilReported">Keep it the current one until HA has received it</param>
+        public static void SetSystemStateEvent(SystemStateEvent systemStateEvent, bool holdUntilReported = false)
         {
+            if (holdUntilReported) UnreportedEvent = systemStateEvent;
             LastSystemStateEvent = systemStateEvent;
             LastSystemStateChange = DateTime.Now;
         }
